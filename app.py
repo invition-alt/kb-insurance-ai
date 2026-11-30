@@ -236,8 +236,219 @@ else:
     calculation_visit_type = treatment_type
 
 
+
+# AI 분석 결과를 바탕으로 진료 유형별 추가 정보 수집 및 1차 보장 가능성 분류
+if st.session_state.get("ai_analysis_result"):
+    st.divider()
+    st.header("3. 진료 유형별 추가 정보 확인")
+    st.caption(
+        "AI 분석 결과와 사용자가 수정한 항목을 바탕으로 추가 정보를 입력합니다. "
+        "아래 정보는 보장 가능성을 1차로 검토하기 위한 자료이며 보험금 지급을 확정하지 않습니다."
+    )
+
+    # 분석 결과가 새로 생성된 경우에도 사용자가 직접 수정한 분류값을 사용합니다.
+    selected_category = st.session_state.get(
+        "confirmed_category",
+        st.session_state["ai_analysis_result"].get("treatment_category", "확인 필요")
+    )
+    selected_purpose = st.session_state.get(
+        "confirmed_purpose",
+        st.session_state["ai_analysis_result"].get("purpose", "확인 필요")
+    )
+    selected_coverage = st.session_state.get(
+        "confirmed_coverage",
+        st.session_state["ai_analysis_result"].get("medical_coverage", "확인 필요")
+    )
+    selected_cause = st.session_state.get(
+        "confirmed_cause",
+        st.session_state["ai_analysis_result"].get("cause", "확인 필요")
+    )
+    selected_visit = st.session_state.get(
+        "confirmed_visit",
+        st.session_state["ai_analysis_result"].get("visit_type", "확인 필요")
+    )
+
+    additional_diagnosis = st.text_input(
+        "진단명 또는 증상 (추가 입력)",
+        placeholder="예: 무릎 통증, 요추 추간판 장애",
+        key="additional_diagnosis"
+    )
+
+    if selected_category == "MRI/MRA 검사":
+        st.write("**MRI/MRA 검사 추가 정보**")
+        mri_body_part = st.selectbox(
+            "검사 부위",
+            ["확인 필요", "뇌", "경추", "흉추", "요추", "무릎", "어깨", "복부", "기타"],
+            key="mri_body_part"
+        )
+        mri_history = st.radio(
+            "동일 부위 MRI/MRA 검사 이력",
+            ["처음 검사", "이전에 동일 부위 검사 이력 있음", "경과 확인을 위한 재검사", "확인 필요"],
+            key="mri_history"
+        )
+        mri_reason = st.text_area(
+            "검사를 받은 구체적인 이유 또는 의사 소견",
+            placeholder="예: 무릎 통증이 지속되어 의사 권유로 정밀검사를 받음",
+            key="mri_reason"
+        )
+
+    elif selected_category == "물리치료 및 재활":
+        st.write("**물리치료 및 재활 추가 정보**")
+        rehab_type = st.selectbox(
+            "치료 종류",
+            ["확인 필요", "도수치료", "체외충격파", "증식치료", "기타 물리치료"],
+            key="rehab_type"
+        )
+        rehab_reason = st.text_area(
+            "치료 목적 및 의사 소견",
+            placeholder="예: 통증 완화와 기능 회복을 위해 의사 소견에 따라 치료",
+            key="rehab_reason"
+        )
+        rehab_improvement = st.radio(
+            "이전 치료 후 증상 개선 또는 병변 호전 여부",
+            ["개선 확인됨", "개선 확인되지 않음", "이번이 첫 치료", "확인 필요"],
+            key="rehab_improvement"
+        )
+
+    elif selected_category == "주사 및 약제":
+        st.write("**주사 및 약제 추가 정보**")
+        injection_kind = st.selectbox(
+            "주사 또는 약제 종류",
+            ["확인 필요", "일반 치료 목적 주사", "항암제·항생제·희귀의약품 관련 주사", "기타"],
+            key="injection_kind"
+        )
+        injection_reason = st.text_area(
+            "투여 목적 및 의사 소견",
+            placeholder="예: 진단받은 질환의 치료를 위해 의사 처방으로 주사 투여",
+            key="injection_reason"
+        )
+
+    elif selected_category == "수술 및 입원":
+        st.write("**수술 및 입원 추가 정보**")
+        surgery_name = st.text_input(
+            "수술명 또는 입원 사유",
+            placeholder="예: 반월상연골 봉합술 또는 폐렴 치료",
+            key="surgery_name"
+        )
+        surgery_reason = st.text_area(
+            "수술 또는 입원 필요성에 대한 의사 소견",
+            placeholder="진료기록이나 의사 소견에 기재된 내용을 입력해 주세요.",
+            key="surgery_reason"
+        )
+
+    elif selected_category == "일반 진료 및 검사":
+        st.write("**일반 진료 및 검사 추가 정보**")
+        general_exam = st.text_input(
+            "진료 또는 검사 항목",
+            placeholder="예: 혈액검사, 엑스레이, 진찰",
+            key="general_exam"
+        )
+        general_reason = st.text_area(
+            "진료 또는 검사를 받은 이유",
+            placeholder="예: 지속적인 복통으로 의사 진료 및 검사를 받음",
+            key="general_reason"
+        )
+
+    else:
+        st.info("진료 유형이 명확하지 않습니다. AI 분석 결과에서 진료 유형을 먼저 수정해 주세요.")
+
+    st.divider()
+    st.subheader("4. 보장 가능성 1차 확인")
+
+    if st.button("보장 가능성 확인하기", use_container_width=True):
+        missing_items = []
+
+        if selected_cause == "확인 필요":
+            missing_items.append("진료 원인(질병 또는 상해)")
+        if selected_category in ["확인 필요", "기타"]:
+            missing_items.append("구체적인 진료 유형")
+        if selected_purpose == "확인 필요":
+            missing_items.append("치료 목적")
+        if selected_visit == "확인 필요":
+            missing_items.append("통원 또는 입원 여부")
+        if selected_coverage in ["확인 필요", "혼합"]:
+            missing_items.append("급여·비급여 의료비 구분")
+        if not additional_diagnosis.strip():
+            missing_items.append("진단명 또는 증상")
+
+        if selected_category == "MRI/MRA 검사":
+            if st.session_state.get("mri_body_part", "확인 필요") == "확인 필요":
+                missing_items.append("MRI/MRA 검사 부위")
+            if st.session_state.get("mri_history", "확인 필요") == "확인 필요":
+                missing_items.append("동일 부위 검사 이력")
+            if not st.session_state.get("mri_reason", "").strip():
+                missing_items.append("검사 이유 또는 의사 소견")
+
+        elif selected_category == "물리치료 및 재활":
+            if st.session_state.get("rehab_type", "확인 필요") == "확인 필요":
+                missing_items.append("구체적인 치료 종류")
+            if not st.session_state.get("rehab_reason", "").strip():
+                missing_items.append("치료 목적 및 의사 소견")
+            if st.session_state.get("rehab_improvement", "확인 필요") == "확인 필요":
+                missing_items.append("이전 치료 후 증상 개선 여부")
+
+        elif selected_category == "주사 및 약제":
+            if st.session_state.get("injection_kind", "확인 필요") == "확인 필요":
+                missing_items.append("주사 또는 약제 종류")
+            if not st.session_state.get("injection_reason", "").strip():
+                missing_items.append("투여 목적 및 의사 소견")
+
+        elif selected_category == "수술 및 입원":
+            if not st.session_state.get("surgery_name", "").strip():
+                missing_items.append("수술명 또는 입원 사유")
+            if not st.session_state.get("surgery_reason", "").strip():
+                missing_items.append("수술 또는 입원 필요성에 대한 의사 소견")
+
+        elif selected_category == "일반 진료 및 검사":
+            if not st.session_state.get("general_exam", "").strip():
+                missing_items.append("진료 또는 검사 항목")
+            if not st.session_state.get("general_reason", "").strip():
+                missing_items.append("진료 또는 검사를 받은 이유")
+
+        if selected_purpose in ["미용 및 외모 개선", "예방 및 건강증진"]:
+            st.session_state["coverage_screening"] = {
+                "status": "보장 제외 가능성 높음",
+                "reason": [
+                    "입력한 치료 목적이 미용·외모 개선 또는 예방·건강증진으로 분류되었습니다.",
+                    "다만 실제 판단은 진료 목적, 의학적 필요성, 약관상 보상 제외 조항 및 계약 조건을 확인해야 합니다."
+                ]
+            }
+        elif missing_items:
+            st.session_state["coverage_screening"] = {
+                "status": "추가 확인 필요",
+                "reason": missing_items
+            }
+        else:
+            st.session_state["coverage_screening"] = {
+                "status": "보장 가능성 있음",
+                "reason": [
+                    "입력된 정보상 의사의 진단·소견에 따른 치료로 분류되었고 필수 확인 항목이 입력되었습니다.",
+                    "이는 1차 분류 결과이며 약관상 보상 대상 여부, 면책·제외 사유, 특약 가입 여부 및 보험사 심사를 확인해야 합니다."
+                ]
+            }
+
+    screening = st.session_state.get("coverage_screening")
+    if screening:
+        status = screening["status"]
+        if status == "보장 가능성 있음":
+            st.success(status)
+        elif status == "보장 제외 가능성 높음":
+            st.error(status)
+        else:
+            st.warning(status)
+
+        for reason in screening["reason"]:
+            st.write(f"- {reason}")
+
+        st.caption(
+            "이 결과는 입력 정보에 따른 1차 분류이며 보험금 지급 확정 또는 보험사의 보상 판단을 의미하지 않습니다. "
+            "실제 지급 여부는 가입 당시 약관과 가입증권 및 보험사의 심사를 통해 결정됩니다."
+        )
+
+
+
 st.divider()
-st.header("3. 일반 의료비 입력")
+st.header("5. 일반 의료비 입력")
 
 st.subheader("급여 의료비")
 
@@ -358,7 +569,7 @@ else:
 
 
 st.divider()
-st.header("5. 3대 비급여 특약 입력")
+st.header("7. 3대 비급여 특약 입력")
 
 st.caption(
     "각 항목의 1회 의료비와 이번 치료 횟수를 입력하세요. "
@@ -477,7 +688,7 @@ mri_previous_paid = st.number_input(
 )
 
 st.divider()
-st.header("6. 예상 보험금 계산")
+st.header("8. 예상 보험금 계산")
 
 if st.button("보험금 계산하기", use_container_width=True):
 
