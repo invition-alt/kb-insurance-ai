@@ -1,11 +1,45 @@
 
 import streamlit as st
+from openai import OpenAI
 
 st.set_page_config(
     page_title="KB 실손보험 계산기",
     page_icon="🏥",
     layout="centered"
 )
+
+
+def analyze_treatment(description, insurance_type, treatment_type):
+    """사용자가 입력한 진료 내용을 AI로 정리하는 함수"""
+    client = OpenAI(api_key=st.secrets["OPENAI_API_KEY"])
+
+    instructions = """
+너는 KB손해보험 4세대 실손보험 분석을 보조하는 AI야.
+사용자가 입력한 진료 내용을 읽고 다음 항목을 한국어로 정리해.
+1. 입력 내용에서 확인되는 질병 또는 상해 정보
+2. 진료 목적 및 증상
+3. 검사 및 치료 방법
+4. 보장 여부를 검토하기 위해 추가로 확인해야 할 정보
+
+반드시 지켜야 할 사항:
+- 사용자가 말하지 않은 진단명이나 사실을 추측하지 마.
+- 불명확한 내용은 '확인 필요'라고 표시해.
+- 질병명만으로 보험금 지급 여부를 확정하지 마.
+- 실제 약관 조항을 조회하지 않은 상태에서 보장 여부나 면책 여부를 단정하지 마.
+- 보험금 액수를 계산하거나 임의로 제시하지 마.
+- 입력된 진료 원인 및 진료 유형은 참고 정보로만 사용해.
+"""
+
+    response = client.responses.create(
+        model="gpt-4o-mini",
+        instructions=instructions,
+        input=(
+            f"진료 원인: {insurance_type}\n"
+            f"진료 유형: {treatment_type}\n"
+            f"사용자가 입력한 진료 내용: {description}"
+        )
+    )
+    return response.output_text
 
 
 def calculate_special(cost, visits, previous_paid, annual_limit,
@@ -57,8 +91,48 @@ treatment_type = st.radio(
     horizontal=True
 )
 
+
 st.divider()
-st.header("2. 일반 의료비 입력")
+st.header("2. AI 진료 내용 분석")
+st.caption(
+    "질병·상해 원인과 증상 및 검사·치료 내용을 자연어로 입력하면 "
+    "AI가 입력 내용을 정리합니다. 이 단계의 결과는 보험금 지급 여부에 대한 확정 판단이 아닙니다."
+)
+
+treatment_description = st.text_area(
+    "진료 내용 입력",
+    placeholder="예: 허리 통증으로 병원에 방문해 의사 권유로 MRI 검사를 받고 물리치료를 받았습니다.",
+    height=120,
+    key="treatment_description"
+)
+
+if st.button("AI 진료 내용 분석하기", use_container_width=True):
+    if not treatment_description.strip():
+        st.warning("진료 내용을 입력해 주세요.")
+    elif not st.secrets.get("OPENAI_API_KEY"):
+        st.error("Streamlit Secrets에 OPENAI_API_KEY가 등록되어 있는지 확인해 주세요.")
+    else:
+        try:
+            with st.spinner("AI가 진료 내용을 분석하고 있습니다..."):
+                st.session_state["ai_analysis_result"] = analyze_treatment(
+                    treatment_description,
+                    insurance_type,
+                    treatment_type
+                )
+        except Exception as e:
+            st.error(f"AI 분석 중 오류가 발생했습니다: {e}")
+
+if st.session_state.get("ai_analysis_result"):
+    st.subheader("AI 진료 내용 분석 결과")
+    st.markdown(st.session_state["ai_analysis_result"])
+    st.caption(
+        "현재는 자연어 진료 내용 정리 기능입니다. 약관의 보장·면책 조항을 검색해 "
+        "지급 가능성을 판단하는 기능은 다음 개발 단계에서 추가해야 합니다."
+    )
+
+
+st.divider()
+st.header("3. 일반 의료비 입력")
 
 st.subheader("급여 의료비")
 
@@ -86,7 +160,7 @@ st.caption(
 if treatment_type == "통원":
 
     st.divider()
-    st.subheader("3. 통원 정보")
+    st.subheader("4. 통원 정보")
 
     hospital_type = st.selectbox(
         "의료기관 유형",
@@ -138,7 +212,7 @@ if treatment_type == "통원":
 else:
 
     st.divider()
-    st.subheader("3. 입원 정보")
+    st.subheader("4. 입원 정보")
 
     room_cost = st.number_input(
         "상급병실료 차액 총액 (원)",
@@ -179,7 +253,7 @@ else:
 
 
 st.divider()
-st.header("4. 3대 비급여 특약 입력")
+st.header("5. 3대 비급여 특약 입력")
 
 st.caption(
     "각 항목의 1회 의료비와 이번 치료 횟수를 입력하세요. "
@@ -298,7 +372,7 @@ mri_previous_paid = st.number_input(
 )
 
 st.divider()
-st.header("5. 예상 보험금 계산")
+st.header("6. 예상 보험금 계산")
 
 if st.button("보험금 계산하기", use_container_width=True):
 
