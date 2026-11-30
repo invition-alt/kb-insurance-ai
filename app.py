@@ -1,6 +1,7 @@
 
 import streamlit as st
 from openai import OpenAI
+import json
 
 st.set_page_config(
     page_title="KB 실손보험 계산기",
@@ -10,36 +11,50 @@ st.set_page_config(
 
 
 def analyze_treatment(description, insurance_type, treatment_type):
-    """사용자가 입력한 진료 내용을 AI로 정리하는 함수"""
+    """사용자의 진료 내용을 분석하고 정해진 유형으로 분류하는 함수"""
     client = OpenAI(api_key=st.secrets["OPENAI_API_KEY"])
 
     instructions = """
 너는 KB손해보험 4세대 실손보험 분석을 보조하는 AI야.
-사용자가 입력한 진료 내용을 읽고 다음 항목을 한국어로 정리해.
-1. 입력 내용에서 확인되는 질병 또는 상해 정보
-2. 진료 목적 및 증상
-3. 검사 및 치료 방법
-4. 보장 여부를 검토하기 위해 추가로 확인해야 할 정보
+사용자의 진료 내용을 분석하고 반드시 JSON 형식으로 답변해.
+
+다음 항목을 분석해.
+1. cause: 진료 원인. 다음 중 하나: 질병, 상해, 확인 필요
+2. treatment_category: 진료 유형. 다음 중 하나:
+   일반 진료 및 검사, 수술 및 입원, 물리치료 및 재활,
+   주사 및 약제, MRI/MRA 검사, 기타, 확인 필요
+3. purpose: 치료 목적. 다음 중 하나:
+   의사의 진단 및 소견에 따른 치료, 미용 및 외모 개선,
+   예방 및 건강증진, 확인 필요
+4. visit_type: 진료 형태. 다음 중 하나: 통원, 입원, 확인 필요
+5. medical_coverage: 의료비 구분. 다음 중 하나:
+   급여, 비급여, 혼합, 확인 필요
+6. diagnosis_symptom: 진단명 또는 증상
+7. summary: 진료 내용 요약
+8. needs_confirmation: 추가 확인이 필요한 정보 목록(문자열 배열)
 
 반드시 지켜야 할 사항:
 - 사용자가 말하지 않은 진단명이나 사실을 추측하지 마.
 - 불명확한 내용은 '확인 필요'라고 표시해.
-- 질병명만으로 보험금 지급 여부를 확정하지 마.
-- 실제 약관 조항을 조회하지 않은 상태에서 보장 여부나 면책 여부를 단정하지 마.
+- 의료비의 급여·비급여 여부를 알 수 없다면 '확인 필요'로 표시해.
+- 질병명만으로 보험금 지급 여부를 판단하지 마.
+- 보험금 지급 여부를 확정하지 마.
 - 보험금 액수를 계산하거나 임의로 제시하지 마.
-- 입력된 진료 원인 및 진료 유형은 참고 정보로만 사용해.
+- JSON 이외의 설명은 출력하지 마.
 """
 
     response = client.responses.create(
         model="gpt-4o-mini",
         instructions=instructions,
         input=(
-            f"진료 원인: {insurance_type}\n"
-            f"진료 유형: {treatment_type}\n"
+            f"사용자가 선택한 진료 원인: {insurance_type}\n"
+            f"사용자가 선택한 진료 형태: {treatment_type}\n"
             f"사용자가 입력한 진료 내용: {description}"
-        )
+        ),
+        text={"format": {"type": "json_object"}}
     )
-    return response.output_text
+
+    return json.loads(response.output_text)
 
 
 def calculate_special(cost, visits, previous_paid, annual_limit,
@@ -95,13 +110,13 @@ treatment_type = st.radio(
 st.divider()
 st.header("2. AI 진료 내용 분석")
 st.caption(
-    "질병·상해 원인과 증상 및 검사·치료 내용을 자연어로 입력하면 "
-    "AI가 입력 내용을 정리합니다. 이 단계의 결과는 보험금 지급 여부에 대한 확정 판단이 아닙니다."
+    "진료 상황을 자연어로 입력하면 AI가 진료 원인과 유형 등을 분류합니다. "
+    "분석 결과를 직접 확인하고 수정할 수 있으며 이 결과만으로 보험금 지급 여부가 확정되지는 않습니다."
 )
 
 treatment_description = st.text_area(
     "진료 내용 입력",
-    placeholder="예: 허리 통증으로 병원에 방문해 의사 권유로 MRI 검사를 받고 물리치료를 받았습니다.",
+    placeholder="예: 허리가 아파 정형외과에 갔고 의사 권유로 MRI 검사를 받았습니다. 통원 진료였고 검사비는 비급여 40만 원이었습니다.",
     height=120,
     key="treatment_description"
 )
@@ -109,7 +124,7 @@ treatment_description = st.text_area(
 if st.button("AI 진료 내용 분석하기", use_container_width=True):
     if not treatment_description.strip():
         st.warning("진료 내용을 입력해 주세요.")
-    elif not st.secrets.get("OPENAI_API_KEY"):
+    elif not st.secrets.get("OPENAI_API_KEY", ""):
         st.error("Streamlit Secrets에 OPENAI_API_KEY가 등록되어 있는지 확인해 주세요.")
     else:
         try:
@@ -123,12 +138,102 @@ if st.button("AI 진료 내용 분석하기", use_container_width=True):
             st.error(f"AI 분석 중 오류가 발생했습니다: {e}")
 
 if st.session_state.get("ai_analysis_result"):
+    result = st.session_state["ai_analysis_result"]
+
     st.subheader("AI 진료 내용 분석 결과")
-    st.markdown(st.session_state["ai_analysis_result"])
-    st.caption(
-        "현재는 자연어 진료 내용 정리 기능입니다. 약관의 보장·면책 조항을 검색해 "
-        "지급 가능성을 판단하는 기능은 다음 개발 단계에서 추가해야 합니다."
+    st.caption("AI가 분석한 내용을 확인하고 실제 진료 내용에 맞게 수정해 주세요.")
+
+    st.write("**① 진료 원인**")
+    cause_options = ["질병", "상해", "확인 필요"]
+    cause_value = result.get("cause", "확인 필요")
+    if cause_value not in cause_options:
+        cause_value = "확인 필요"
+    confirmed_cause = st.selectbox(
+        "진료 원인 확인",
+        cause_options,
+        index=cause_options.index(cause_value),
+        key="confirmed_cause"
     )
+
+    st.write("**② 진료 유형**")
+    category_options = [
+        "일반 진료 및 검사",
+        "수술 및 입원",
+        "물리치료 및 재활",
+        "주사 및 약제",
+        "MRI/MRA 검사",
+        "기타",
+        "확인 필요"
+    ]
+    category_value = result.get("treatment_category", "확인 필요")
+    if category_value not in category_options:
+        category_value = "확인 필요"
+    confirmed_category = st.selectbox(
+        "진료 유형 확인",
+        category_options,
+        index=category_options.index(category_value),
+        key="confirmed_category"
+    )
+
+    st.write("**③ 치료 목적**")
+    purpose_options = [
+        "의사의 진단 및 소견에 따른 치료",
+        "미용 및 외모 개선",
+        "예방 및 건강증진",
+        "확인 필요"
+    ]
+    purpose_value = result.get("purpose", "확인 필요")
+    if purpose_value not in purpose_options:
+        purpose_value = "확인 필요"
+    confirmed_purpose = st.selectbox(
+        "치료 목적 확인",
+        purpose_options,
+        index=purpose_options.index(purpose_value),
+        key="confirmed_purpose"
+    )
+
+    st.write("**④ 진료 형태**")
+    visit_options = ["통원", "입원", "확인 필요"]
+    visit_value = result.get("visit_type", "확인 필요")
+    if visit_value not in visit_options:
+        visit_value = "확인 필요"
+    confirmed_visit = st.selectbox(
+        "진료 형태 확인",
+        visit_options,
+        index=visit_options.index(visit_value),
+        key="confirmed_visit"
+    )
+
+    st.write("**⑤ 의료비 구분**")
+    coverage_options = ["급여", "비급여", "혼합", "확인 필요"]
+    coverage_value = result.get("medical_coverage", "확인 필요")
+    if coverage_value not in coverage_options:
+        coverage_value = "확인 필요"
+    confirmed_coverage = st.selectbox(
+        "의료비 구분 확인",
+        coverage_options,
+        index=coverage_options.index(coverage_value),
+        key="confirmed_coverage"
+    )
+
+    st.write("**⑥ 진단명 또는 증상**")
+    st.write(result.get("diagnosis_symptom", "확인 필요"))
+
+    st.write("**⑦ 진료 내용 요약**")
+    st.write(result.get("summary", "확인 필요"))
+
+    st.write("**추가 확인 사항**")
+    confirmation_items = result.get("needs_confirmation", [])
+    if confirmation_items:
+        for item in confirmation_items:
+            st.write(f"- {item}")
+    else:
+        st.write("- 추가 확인 사항이 입력되지 않았습니다.")
+
+    # 사용자가 확인한 진료 형태를 아래 계산 화면에 반영합니다.
+    calculation_visit_type = confirmed_visit if confirmed_visit in ["통원", "입원"] else treatment_type
+else:
+    calculation_visit_type = treatment_type
 
 
 st.divider()
@@ -157,7 +262,7 @@ st.caption(
     "비급여 주사료, MRI/MRA 비용을 포함하지 마세요."
 )
 
-if treatment_type == "통원":
+if calculation_visit_type == "통원":
 
     st.divider()
     st.subheader("4. 통원 정보")
@@ -381,7 +486,7 @@ if st.button("보험금 계산하기", use_container_width=True):
     details = []
 
     # 일반 급여·비급여 계산
-    if treatment_type == "통원":
+    if calculation_visit_type == "통원":
 
         최소공제 = (
             10000
@@ -645,7 +750,7 @@ if st.button("보험금 계산하기", use_container_width=True):
             st.write(
                 "- 근거: 보통약관 제3조(보험금의 지급사유) 및 제5조(보험금의 지급한도)"
             )
-            if treatment_type == "통원":
+            if calculation_visit_type == "통원":
                 st.write(
                     "- 적용 내용: 급여 통원 의료비에서 의료기관 유형별 최소 공제금액과 "
                     "보장대상 의료비의 20% 중 큰 금액을 공제한 뒤, 1회 한도와 연간 잔여한도를 적용"
@@ -657,12 +762,12 @@ if st.button("보험금 계산하기", use_container_width=True):
                 )
             st.write("- PDF 위치: 11~12쪽(급여 보상 기준), 17쪽(급여 연간 한도)")
 
-    if non_covered_cost > 0 or (treatment_type == "입원" and room_cost > 0):
+    if non_covered_cost > 0 or (calculation_visit_type == "입원" and room_cost > 0):
         with st.expander("일반 비급여 의료비 근거", expanded=True):
             st.write(
                 "- 근거: 보통약관의 비급여 보상 관련 조항 및 지급한도 조항"
             )
-            if treatment_type == "통원":
+            if calculation_visit_type == "통원":
                 st.write(
                     "- 적용 내용: 3만원과 보장대상 의료비의 30% 중 큰 금액을 공제하고, "
                     "통원 1회 한도·연간 잔여한도·연 100회 제한을 적용"
